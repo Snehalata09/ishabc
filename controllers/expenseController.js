@@ -1,4 +1,9 @@
 const Expense = require("../models/Expense");
+const {
+  evaluateExpenseAgainstLimits,
+  extractClaimedCategories,
+  getDb,
+} = require("../services/expenseLimitService");
 
 // Get expenses (user-wise)
 exports.getExpenses = async (req, res) => {
@@ -29,15 +34,54 @@ exports.getExpenses = async (req, res) => {
   }
 };
 
-// Create or update expense in MongoDB
+// Create or update expense in MongoDB with dynamic expense_limits validation
 exports.saveExpense = async (req, res) => {
   try {
-    const data = req.body;
+    const data = { ...req.body };
     let expenseId = data.expenseId || data.id;
 
     if (!expenseId) {
       expenseId = `EXP-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
-      data.expenseId = expenseId;
+    }
+    data.expenseId = expenseId;
+    if (!data.id) {
+      data.id = expenseId;
+    }
+
+    const db = getDb();
+    const evaluation = await evaluateExpenseAgainstLimits(
+      db,
+      data,
+      req,
+      expenseId
+    );
+
+    if (evaluation.employeeId !== null && evaluation.employeeId !== undefined) {
+      if (!data.salesPersonId) {
+        data.salesPersonId = String(evaluation.employeeId);
+      }
+      if (!data.employeeId) {
+        data.employeeId = String(evaluation.employeeId);
+      }
+      data.employee_id = evaluation.employeeId;
+    }
+
+    if (data.totalAmount === undefined || data.totalAmount === null) {
+      const { claimed } = extractClaimedCategories(data);
+      data.totalAmount = claimed.reduce((sum, item) => sum + item.amount, 0);
+    }
+
+    // Enforce backend decision; never trust client-submitted status
+    data.account_status = evaluation.account_status;
+    data.status = evaluation.status;
+    data.status_reason = evaluation.status_reason;
+    data.approval_date = evaluation.approval_date;
+    data.configuration_warning = evaluation.configuration_warning;
+    data.applied_limit_id = evaluation.activeLimit
+      ? evaluation.activeLimit._id
+      : null;
+    if (!data.payment_status) {
+      data.payment_status = "Pending";
     }
 
     const saved = await Expense.findOneAndUpdate(
@@ -48,7 +92,15 @@ exports.saveExpense = async (req, res) => {
 
     return res.status(200).json({
       success: true,
-      message: "Expense saved successfully in MongoDB",
+      message:
+        evaluation.configuration_warning ||
+        evaluation.status_reason ||
+        "Expense saved successfully in MongoDB",
+      account_status: evaluation.account_status,
+      status: evaluation.status,
+      status_reason: evaluation.status_reason,
+      approval_date: evaluation.approval_date,
+      configuration_warning: evaluation.configuration_warning,
       data: saved,
     });
   } catch (error) {
@@ -57,15 +109,33 @@ exports.saveExpense = async (req, res) => {
   }
 };
 
-// Update expense status (Approve / Reject)
+// Update expense status (Approve / Reject / Hold)
 exports.updateExpenseStatus = async (req, res) => {
   try {
     const { id } = req.params;
-    const { status, comments } = req.body;
+    const { status, comments, status_reason } = req.body;
+
+    const updateSet = { status };
+    if (comments !== undefined) {
+      updateSet.comments = comments;
+    }
+    if (status_reason !== undefined) {
+      updateSet.status_reason = status_reason;
+    }
+    if (status === "Approved") {
+      updateSet.account_status = "Approved";
+      updateSet.approval_date = new Date();
+    } else if (status === "Rejected") {
+      updateSet.account_status = "Rejected";
+      updateSet.approval_date = null;
+    } else if (status === "Hold") {
+      updateSet.account_status = "Hold";
+      updateSet.approval_date = null;
+    }
 
     const updated = await Expense.findOneAndUpdate(
       { $or: [{ expenseId: id }, { _id: id }] },
-      { $set: { status, comments } },
+      { $set: updateSet },
       { new: true }
     );
 

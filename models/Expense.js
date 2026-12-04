@@ -24,10 +24,18 @@ const expenseSchema = new mongoose.Schema(
     comments: { type: String, default: "" },
     status: {
       type: String,
-      enum: ["Pending", "Approved", "Rejected"],
+      enum: ["Pending", "Pending Approval", "Hold", "Approved", "Rejected"],
       default: "Pending",
       index: true,
     },
+    account_status: {
+      type: String,
+      enum: ["Pending", "Hold", "Approved", "Rejected"],
+      default: "Pending",
+      index: true,
+    },
+    status_reason: { type: String, default: "" },
+    approval_date: { type: Date, default: null },
     // ERP sync audit trail
     syncStatus: {
       type: String,

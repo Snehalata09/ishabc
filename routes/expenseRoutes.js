@@ -11,6 +11,7 @@ const {
 router.use(requirePrivilege("expense_tracker"));
 
 router.get("/list", getExpenses);
+router.post("/", saveExpense);
 router.post("/save", saveExpense);
 router.put("/status/:id", updateExpenseStatus);
 router.get("/count/pending", getPendingExpensesCount);
