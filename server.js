@@ -98,6 +98,8 @@ const claimRoutes = require("./routes/claimRoutes");
 const masterRoutes = require("./routes/masterRoutes");
 const uploadRoutes = require("./routes/uploadRoutes");
 const privilegeRoutes = require("./routes/privilegeRoutes");
+const gpsTrackingRoutes = require("./routes/gpsTrackingRoutes");
+const punchGpsRoutes = require("./routes/punchGpsRoutes");
 
 app.use("/api/auth", authRoutes);
 app.use("/api/visits", visitRoutes);
@@ -108,6 +110,8 @@ app.use("/api/claims", claimRoutes);
 app.use("/api/master", masterRoutes);
 app.use("/api/upload", uploadRoutes);
 app.use("/api/privileges", privilegeRoutes);
+app.use("/api/gps-tracking", gpsTrackingRoutes);
+app.use("/api/punch-gps", punchGpsRoutes);
 
 app.listen(PORT, () => {
   console.log(`🚀 Server running on http://localhost:${PORT}`);
