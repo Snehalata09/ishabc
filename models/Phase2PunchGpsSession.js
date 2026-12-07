@@ -83,11 +83,6 @@ const phase2PunchGpsSessionSchema = new mongoose.Schema(
       type: punchPointSnapshotSchema,
       default: null,
     },
-    rawDistanceKm: {
-      type: Number,
-      default: 0,
-      min: 0,
-    },
     verifiedDistanceKm: {
       type: Number,
       default: 0,

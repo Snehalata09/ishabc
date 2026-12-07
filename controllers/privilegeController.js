@@ -2,6 +2,7 @@ const {
   extractStaffId,
   resolveUserAndPermissions,
 } = require("../services/privilegeService");
+const { validateDeviceOwnership } = require("../middleware/requireDeviceSession");
 
 /**
  * @desc    Get Phase 2 privileges for the authenticated user
@@ -25,6 +26,17 @@ exports.getPrivileges = async (req, res) => {
     }
 
     const result = await resolveUserAndPermissions(staffId);
+    if (result.user) {
+      const deviceCheck = validateDeviceOwnership(req, result.user);
+      if (!deviceCheck.valid) {
+        return res.status(deviceCheck.statusCode).json({
+          success: false,
+          code: deviceCheck.code,
+          error: deviceCheck.code,
+          message: deviceCheck.message,
+        });
+      }
+    }
 
     return res.status(200).json({
       success: true,

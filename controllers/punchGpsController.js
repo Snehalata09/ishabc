@@ -142,6 +142,7 @@ function parsePagination(query = {}) {
 exports.punchIn = async (req, res) => {
   try {
     const { salespersonId, employeeCode, salespersonName } = req.gpsAuth;
+    const todayIst = formatIstDate(new Date());
 
     const existingActive = await Phase2PunchGpsSession.findOne({
       salespersonId,
@@ -149,11 +150,20 @@ exports.punchIn = async (req, res) => {
     }).lean();
 
     if (existingActive) {
-      return res.status(409).json({
-        success: false,
-        code: "ACTIVE_SESSION_EXISTS",
-        message: "An active Punch In GPS session already exists for this salesperson",
-        activeSession: existingActive,
+      if (!existingActive.trackingDate || existingActive.trackingDate >= todayIst) {
+        return res.status(409).json({
+          success: false,
+          code: "ACTIVE_SESSION_EXISTS",
+          message: "An active Punch In GPS session already exists for this salesperson",
+          activeSession: existingActive,
+        });
+      }
+      // Close stale unclosed prior-day ACTIVE session as INTERRUPTED so a fresh day can Punch In
+      await finalizePunchSession({
+        salespersonId,
+        sessionId: existingActive.sessionId,
+        targetStatus: "INTERRUPTED",
+        finalPoints: [],
       });
     }
 
@@ -400,6 +410,8 @@ async function finalizePunchSession({
   sessionId,
   targetStatus,
   finalPoints,
+  preserveNullPunchOut = false,
+  extraQualityFlags = [],
 }) {
   if (finalPoints !== undefined) {
     if (!Array.isArray(finalPoints)) {
@@ -567,6 +579,7 @@ async function finalizePunchSession({
 
     const punchInDate = new Date(claimed.punchInTime);
     let effectivePunchOutTime = now;
+    let durationReferenceTime = now;
     if (targetStatus === "INTERRUPTED") {
       const candidateStop = lastValid
         ? new Date(lastValid.timestamp)
@@ -577,18 +590,20 @@ async function finalizePunchSession({
         now.getTime(),
         Math.max(punchInDate.getTime(), candidateStop.getTime())
       );
-      effectivePunchOutTime = new Date(clampedMs);
+      durationReferenceTime = new Date(clampedMs);
+      effectivePunchOutTime = preserveNullPunchOut ? null : durationReferenceTime;
     }
 
     const durationSeconds = Math.max(
       0,
-      Math.round((effectivePunchOutTime.getTime() - punchInDate.getTime()) / 1000)
+      Math.round((durationReferenceTime.getTime() - punchInDate.getTime()) / 1000)
     );
 
     const finalFlags = Array.from(
       new Set([
         ...calc.qualityFlags,
         ...(targetStatus === "INTERRUPTED" ? ["INTERRUPTED_SESSION"] : []),
+        ...extraQualityFlags,
       ])
     );
 
@@ -627,7 +642,6 @@ async function finalizePunchSession({
                 timestamp: lastValid.timestamp,
               }
             : null,
-          rawDistanceKm: calc.rawDistanceKm,
           verifiedDistanceKm: calc.verifiedDistanceKm,
           totalPointsCount: calc.totalPointsCount,
           acceptedPointsCount: calc.acceptedPointsCount,
@@ -734,6 +748,33 @@ exports.interruptSession = async (req, res) => {
 };
 
 /**
+ * Interrupts any ACTIVE Punch GPS session for a salesperson when another device
+ * replaces their active login session. Preserves all synced GPS points and
+ * verified kilometres without generating a fake Punch Out timestamp.
+ */
+exports.interruptActiveSessionOnDeviceChange = async (salespersonId) => {
+  const cleanId = String(salespersonId || "").trim();
+  if (!cleanId) return null;
+
+  const active = await Phase2PunchGpsSession.findOne({
+    salespersonId: cleanId,
+    status: "ACTIVE",
+  }).lean();
+
+  if (!active) return null;
+
+  const result = await finalizePunchSession({
+    salespersonId: cleanId,
+    sessionId: active.sessionId,
+    targetStatus: "INTERRUPTED",
+    preserveNullPunchOut: true,
+    extraQualityFlags: ["DEVICE_REPLACED"],
+  });
+
+  return result?.body?.data || null;
+};
+
+/**
  * GET /api/punch-gps/active
  * Returns active session + today's summary for caller's UI state restoration.
  */
@@ -743,7 +784,11 @@ exports.getActiveSession = async (req, res) => {
     const todayIst = formatIstDate(new Date());
 
     const [active, todaySessions] = await Promise.all([
-      Phase2PunchGpsSession.findOne({ salespersonId, status: "ACTIVE" }).lean(),
+      Phase2PunchGpsSession.findOne({
+        salespersonId,
+        status: "ACTIVE",
+        trackingDate: todayIst,
+      }).lean(),
       Phase2PunchGpsSession.find({
         salespersonId,
         trackingDate: todayIst,

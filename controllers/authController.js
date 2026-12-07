@@ -1,3 +1,4 @@
+const crypto = require("crypto");
 const mongoose = require("mongoose");
 const User = require("../models/User");
 const LoginLog = require("../models/LoginLog");
@@ -6,6 +7,9 @@ const {
   syncSingleUser,
 } = require("../services/userSyncService");
 const { resolveUserAndPermissions } = require("../services/privilegeService");
+const {
+  interruptActiveSessionOnDeviceChange,
+} = require("./punchGpsController");
 
 /**
  * @desc    Sync login data from Flutter app into MongoDB
@@ -36,19 +40,38 @@ exports.syncLogin = async (req, res) => {
       });
     }
 
+    const cleanDeviceId = String(
+      req.headers["x-device-id"] || deviceId || ""
+    ).trim();
+    if (!cleanDeviceId || cleanDeviceId === "undefined" || cleanDeviceId === "null") {
+      return res.status(400).json({
+        success: false,
+        code: "DEVICE_ID_REQUIRED",
+        message: "x-device-id is required for Phase 2 login sync",
+      });
+    }
+
+    const cleanUserId = String(userId).trim();
+    const now = new Date();
+    const activeDeviceSessionId = crypto.randomUUID();
+
+    const previousUser = await User.findOne({ userId: cleanUserId })
+      .select("activeDeviceId activeDeviceSessionId")
+      .lean();
+
     const ipAddress =
       req.headers["x-forwarded-for"] || req.socket.remoteAddress || "";
 
     const loginEntry = {
-      loggedInAt: new Date(),
-      deviceId: deviceId || "",
+      loggedInAt: now,
+      deviceId: cleanDeviceId,
       pushToken: pushToken || "",
       ipAddress: ipAddress,
     };
 
-    // Upsert User: Update user profile if exists, create if not
+    // Atomically replace previous active device session on User record
     const updateData = {
-      userId: String(userId),
+      userId: cleanUserId,
       employeeId: employeeId ? String(employeeId) : "",
       name: name || "",
       mobileNumber: mobileNumber || "",
@@ -56,7 +79,10 @@ exports.syncLogin = async (req, res) => {
       plantId: plantId ? String(plantId) : "",
       designation: designation || "",
       isAdmin: Boolean(isAdmin),
-      lastLoginAt: new Date(),
+      lastLoginAt: now,
+      activeDeviceId: cleanDeviceId,
+      activeDeviceSessionId,
+      deviceLoginAt: now,
       isActive: true,
     };
 
@@ -65,7 +91,7 @@ exports.syncLogin = async (req, res) => {
     if (Array.isArray(privileges)) updateData.privileges = privileges;
 
     const user = await User.findOneAndUpdate(
-      { userId: String(userId) },
+      { userId: cleanUserId },
       {
         $set: updateData,
         $push: {
@@ -82,9 +108,27 @@ exports.syncLogin = async (req, res) => {
       }
     );
 
+    // If another device was previously active, interrupt its unfinished GPS session
+    let interruptedSession = null;
+    if (
+      previousUser &&
+      previousUser.activeDeviceId &&
+      previousUser.activeDeviceId !== cleanDeviceId
+    ) {
+      try {
+        interruptedSession =
+          await interruptActiveSessionOnDeviceChange(cleanUserId);
+      } catch (gpsErr) {
+        console.error(
+          "⚠️ Failed to interrupt previous device GPS session:",
+          gpsErr
+        );
+      }
+    }
+
     // Record login audit log
     await LoginLog.create({
-      userId: String(userId),
+      userId: cleanUserId,
       employeeId: employeeId ? String(employeeId) : "",
       name: name || "",
       mobileNumber: mobileNumber || "",
@@ -93,9 +137,9 @@ exports.syncLogin = async (req, res) => {
       designation: designation || "",
       isAdmin: Boolean(isAdmin),
       pushToken: pushToken || "",
-      deviceId: deviceId || "",
+      deviceId: cleanDeviceId,
       ipAddress: ipAddress,
-      loginTimestamp: new Date(),
+      loginTimestamp: now,
     });
 
     const resolvedPrivileges = await resolveUserAndPermissions(user.userId);
@@ -116,6 +160,10 @@ exports.syncLogin = async (req, res) => {
         phase2Permissions: resolvedPrivileges.permissions,
         permissions: resolvedPrivileges.permissions,
         lastLoginAt: user.lastLoginAt,
+        activeDeviceId: user.activeDeviceId,
+        activeDeviceSessionId: user.activeDeviceSessionId,
+        deviceLoginAt: user.deviceLoginAt,
+        interruptedPreviousGpsSession: Boolean(interruptedSession),
       },
     });
   } catch (error) {
@@ -232,5 +280,23 @@ exports.healthCheck = (req, res) => {
     mongoConnected: isMongoReady,
     mongoState: isMongoReady ? "connected" : "connecting_or_disconnected",
     timestamp: new Date().toISOString(),
+  });
+};
+
+/**
+ * @desc    Validate active single-device session ownership
+ * @route   POST /api/auth/validate-device
+ * @access  Authenticated (x-staff-id, x-device-id, x-device-session-id)
+ */
+exports.validateDevice = (req, res) => {
+  return res.status(200).json({
+    success: true,
+    valid: true,
+    message: "Device session is active",
+    data: {
+      userId: req.deviceAuth?.userId || "",
+      activeDeviceId: req.deviceAuth?.deviceId || "",
+      activeDeviceSessionId: req.deviceAuth?.deviceSessionId || "",
+    },
   });
 };

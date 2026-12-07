@@ -3,6 +3,7 @@ const {
   evaluateSalespersonGpsEligibility,
   evaluateAdminGpsAccess,
 } = require("../services/gpsEligibilityService");
+const { validateDeviceOwnership } = require("./requireDeviceSession");
 
 /**
  * Extracts caller identity strictly from request headers (`x-staff-id` / `x-user-id`).
@@ -47,6 +48,16 @@ function createRequireSalespersonGps({ findUserById } = {}) {
           success: false,
           code: evaluation.code,
           message: evaluation.message,
+        });
+      }
+
+      const deviceCheck = validateDeviceOwnership(req, user);
+      if (!deviceCheck.valid) {
+        return res.status(deviceCheck.statusCode).json({
+          success: false,
+          code: deviceCheck.code,
+          error: deviceCheck.code,
+          message: deviceCheck.message,
         });
       }
 

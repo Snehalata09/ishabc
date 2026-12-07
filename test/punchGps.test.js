@@ -422,4 +422,37 @@ describe("Option A: Punch In / Punch Out GPS Backend", () => {
     assert.equal(narendra.attendanceStatus, "NOT_PRESENT");
     assert.equal(narendra.verifiedTotalKm, 0);
   });
+
+  it("ignores stale prior-day sessions in getActiveSession and resets cleanly on a new IST day", async () => {
+    let seenFindOneQuery = null;
+    let seenFindQuery = null;
+
+    stub(Phase2PunchGpsSession, "findOne", (q) => {
+      seenFindOneQuery = q;
+      return {
+        lean: async () => null,
+      };
+    });
+    stub(Phase2PunchGpsSession, "find", (q) => {
+      seenFindQuery = q;
+      return {
+        sort: () => ({
+          lean: async () => [],
+        }),
+      };
+    });
+
+    const activeRes = createMockRes();
+    await punchGpsController.getActiveSession(
+      { gpsAuth: { salespersonId: "68" }, query: {} },
+      activeRes
+    );
+    assert.equal(activeRes.statusCode, 200);
+    assert.equal(activeRes.body.hasActiveSession, false);
+    assert.equal(activeRes.body.data, null);
+    assert.ok(seenFindOneQuery.trackingDate, "getActiveSession must filter active session by today's IST trackingDate");
+    assert.equal(seenFindQuery.trackingDate, seenFindOneQuery.trackingDate);
+    assert.equal(activeRes.body.todaySummary.completedCount, 0);
+    assert.equal(activeRes.body.todaySummary.latestSession, null);
+  });
 });
