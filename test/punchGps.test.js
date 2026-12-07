@@ -3,6 +3,7 @@ const assert = require("node:assert/strict");
 
 const Phase2PunchGpsSession = require("../models/Phase2PunchGpsSession");
 const Phase2PunchGpsPoint = require("../models/Phase2PunchGpsPoint");
+const User = require("../models/User");
 const Visit = require("../models/Visit");
 const punchGpsController = require("../controllers/punchGpsController");
 
@@ -360,5 +361,65 @@ describe("Option A: Punch In / Punch Out GPS Backend", () => {
     await punchGpsController.getAdminReport({ query: { salespersonId: "68" } }, admRes);
     assert.equal(admRes.statusCode, 200);
     assert.equal(admRes.body.total, 1);
+  });
+
+  it("reports daily Present / Not Present status for Sales & Telecallers and accumulates accidental Punch Out resume KM", async () => {
+    stub(User, "find", () => ({
+      lean: async () => [
+        { userId: "68", employeeId: "EMP-72", name: "ASHWINI WALE", departmentId: "23", designation: "TELECALLER", isAdmin: false, isActive: true },
+        { userId: "12", employeeId: "EMP-16", name: "NARENDRA TIWARI", departmentId: "23", designation: "STATE HEAD", isAdmin: false, isActive: true },
+        { userId: "1", employeeId: "EMP-06", name: "Admin", departmentId: "25", isAdmin: true, isActive: true },
+      ],
+    }));
+
+    // User 68 punched out accidentally (2.1 km) then punched in again (resumed, 3.4 km) -> combined 5.5 km!
+    // User 12 did NOT punch in -> NOT_PRESENT!
+    stub(Phase2PunchGpsSession, "find", () => ({
+      sort: () => ({
+        lean: async () => [
+          {
+            sessionId: "PGPS-68-1",
+            salespersonId: "68",
+            trackingDate: "2026-12-05",
+            status: "COMPLETED",
+            verificationStatus: "VERIFIED",
+            punchInTime: new Date("2026-12-05T03:30:00Z"),
+            punchOutTime: new Date("2026-12-05T05:00:00Z"),
+            durationSeconds: 5400,
+            verifiedDistanceKm: 2.1,
+          },
+          {
+            sessionId: "PGPS-68-2",
+            salespersonId: "68",
+            trackingDate: "2026-12-05",
+            status: "COMPLETED",
+            verificationStatus: "VERIFIED",
+            punchInTime: new Date("2026-12-05T05:10:00Z"),
+            punchOutTime: new Date("2026-12-05T08:00:00Z"),
+            durationSeconds: 10200,
+            verifiedDistanceKm: 3.4,
+          },
+        ],
+      }),
+    }));
+
+    const res = createMockRes();
+    await punchGpsController.getAdminDailyAttendance(
+      { query: { date: "2026-12-05" } },
+      res
+    );
+
+    assert.equal(res.statusCode, 200);
+    assert.equal(res.body.summary.totalEligibleEmployees, 2);
+    assert.equal(res.body.summary.presentCompletedCount, 1);
+    assert.equal(res.body.summary.notPresentCount, 1);
+
+    const ashwini = res.body.data.find((r) => r.salespersonId === "68");
+    const narendra = res.body.data.find((r) => r.salespersonId === "12");
+    assert.equal(ashwini.attendanceStatus, "PRESENT_COMPLETED");
+    assert.equal(ashwini.sessionsCount, 2);
+    assert.equal(ashwini.verifiedTotalKm, 5.5);
+    assert.equal(narendra.attendanceStatus, "NOT_PRESENT");
+    assert.equal(narendra.verifiedTotalKm, 0);
   });
 });

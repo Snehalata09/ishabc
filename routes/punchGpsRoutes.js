@@ -12,6 +12,7 @@ const {
   getActiveSession,
   getHistory,
   getAdminReport,
+  getAdminDailyAttendance,
 } = require("../controllers/punchGpsController");
 
 // Temporary Option A: Employee-level Punch In / Punch Out continuous GPS routes
@@ -22,7 +23,12 @@ router.post("/interrupt", requireSalespersonGps, interruptSession);
 router.get("/active", requireSalespersonGps, getActiveSession);
 router.get("/history", requireSalespersonGps, getHistory);
 
-// Admin read-only report
+// Admin read-only reports
 router.get("/admin/report", requireAdminGpsReadOnly, getAdminReport);
+router.get(
+  "/admin/daily-attendance",
+  requireAdminGpsReadOnly,
+  getAdminDailyAttendance
+);
 
 module.exports = router;

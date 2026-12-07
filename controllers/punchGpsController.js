@@ -1,7 +1,11 @@
 const crypto = require("crypto");
+const User = require("../models/User");
 const Visit = require("../models/Visit");
 const Phase2PunchGpsSession = require("../models/Phase2PunchGpsSession");
 const Phase2PunchGpsPoint = require("../models/Phase2PunchGpsPoint");
+const {
+  evaluateSalespersonGpsEligibility,
+} = require("../services/gpsEligibilityService");
 const {
   calculateSessionDistance,
   formatIstDate,
@@ -870,6 +874,141 @@ exports.getAdminReport = async (req, res) => {
     return res.status(500).json({
       success: false,
       message: "Failed to fetch Admin Punch GPS report",
+      error: error.message,
+    });
+  }
+};
+
+/**
+ * GET /api/punch-gps/admin/daily-attendance
+ * Read-only Admin daily attendance + GPS KM report for Sales & Telecaller employees (dept 23).
+ * Employees with 0 Punch In sessions on the IST date are returned as NOT_PRESENT.
+ */
+exports.getAdminDailyAttendance = async (req, res) => {
+  try {
+    const targetDate =
+      req.query?.date && String(req.query.date).trim()
+        ? String(req.query.date).trim()
+        : formatIstDate(new Date());
+    const { page, limit, skip } = parsePagination(req.query);
+
+    const [allUsers, daySessions] = await Promise.all([
+      User.find({}).lean(),
+      Phase2PunchGpsSession.find({ trackingDate: targetDate })
+        .sort({ punchInTime: 1 })
+        .lean(),
+    ]);
+
+    const sessionsByUser = new Map();
+    for (const s of daySessions) {
+      const spId = String(s.salespersonId || "").trim();
+      if (!spId) continue;
+      if (!sessionsByUser.has(spId)) sessionsByUser.set(spId, []);
+      sessionsByUser.get(spId).push(s);
+    }
+
+    const eligibleEmployees = allUsers
+      .map((u) => ({ user: u, elig: evaluateSalespersonGpsEligibility(u) }))
+      .filter((item) => item.elig.eligible);
+
+    let rows = eligibleEmployees.map(({ user, elig }) => {
+      const spId = elig.salespersonId;
+      const sessions = sessionsByUser.get(spId) || [];
+
+      if (sessions.length === 0) {
+        return {
+          trackingDate: targetDate,
+          salespersonId: spId,
+          employeeCode: elig.employeeCode,
+          salespersonName: elig.salespersonName,
+          designation: String(user.designation || "").trim(),
+          departmentId: String(user.departmentId || "").trim(),
+          attendanceStatus: "NOT_PRESENT",
+          sessionsCount: 0,
+          firstPunchInTime: null,
+          lastPunchOutTime: null,
+          totalDurationSeconds: 0,
+          verifiedTotalKm: 0,
+        };
+      }
+
+      const hasActive = sessions.some((s) => s.status === "ACTIVE");
+      const firstPunchInTime = sessions[0].punchInTime || null;
+      const completedOrInterrupted = sessions.filter((s) => s.punchOutTime);
+      const lastPunchOutTime =
+        !hasActive && completedOrInterrupted.length > 0
+          ? completedOrInterrupted[completedOrInterrupted.length - 1].punchOutTime
+          : null;
+
+      const verifiedTotalKm = Number(
+        sessions
+          .filter(
+            (s) => s.status === "COMPLETED" && s.verificationStatus === "VERIFIED"
+          )
+          .reduce((sum, s) => sum + Number(s.verifiedDistanceKm || 0), 0)
+          .toFixed(2)
+      );
+
+      const totalDurationSeconds = sessions.reduce(
+        (sum, s) => sum + Number(s.durationSeconds || 0),
+        0
+      );
+
+      return {
+        trackingDate: targetDate,
+        salespersonId: spId,
+        employeeCode: elig.employeeCode,
+        salespersonName: elig.salespersonName,
+        designation: String(user.designation || "").trim(),
+        departmentId: String(user.departmentId || "").trim(),
+        attendanceStatus: hasActive ? "PRESENT_ACTIVE" : "PRESENT_COMPLETED",
+        sessionsCount: sessions.length,
+        firstPunchInTime,
+        lastPunchOutTime,
+        totalDurationSeconds,
+        verifiedTotalKm,
+      };
+    });
+
+    const summary = {
+      trackingDate: targetDate,
+      totalEligibleEmployees: rows.length,
+      presentActiveCount: rows.filter(
+        (r) => r.attendanceStatus === "PRESENT_ACTIVE"
+      ).length,
+      presentCompletedCount: rows.filter(
+        (r) => r.attendanceStatus === "PRESENT_COMPLETED"
+      ).length,
+      notPresentCount: rows.filter((r) => r.attendanceStatus === "NOT_PRESENT")
+        .length,
+    };
+
+    if (req.query?.salespersonId && String(req.query.salespersonId).trim()) {
+      const wantId = String(req.query.salespersonId).trim();
+      rows = rows.filter((r) => r.salespersonId === wantId);
+    }
+
+    if (req.query?.attendanceStatus && String(req.query.attendanceStatus).trim()) {
+      const wantStatus = String(req.query.attendanceStatus).trim().toUpperCase();
+      rows = rows.filter((r) => r.attendanceStatus === wantStatus);
+    }
+
+    const total = rows.length;
+    const paged = rows.slice(skip, skip + limit);
+
+    return res.status(200).json({
+      success: true,
+      page,
+      limit,
+      total,
+      summary,
+      data: paged,
+    });
+  } catch (error) {
+    console.error("❌ Error fetching Admin daily attendance:", error);
+    return res.status(500).json({
+      success: false,
+      message: "Failed to fetch Admin daily attendance",
       error: error.message,
     });
   }
