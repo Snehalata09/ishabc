@@ -64,21 +64,6 @@ const userSchema = new mongoose.Schema(
       type: Date,
       default: Date.now,
     },
-    activeDeviceId: {
-      type: String,
-      trim: true,
-      default: "",
-      index: true,
-    },
-    activeDeviceSessionId: {
-      type: String,
-      trim: true,
-      default: "",
-    },
-    deviceLoginAt: {
-      type: Date,
-      default: null,
-    },
     isActive: {
       type: Boolean,
       default: true,

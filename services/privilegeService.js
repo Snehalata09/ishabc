@@ -59,7 +59,6 @@ async function resolveUserAndPermissions(staffId) {
       staffId: Number.isNaN(numericId) ? rawId : numericId,
       isAdmin: true,
       permissions: [...ALL_PHASE2_PERMISSIONS],
-      user,
     };
   }
 
@@ -68,7 +67,6 @@ async function resolveUserAndPermissions(staffId) {
       staffId: rawId,
       isAdmin: false,
       permissions: [],
-      user,
     };
   }
 
@@ -82,7 +80,6 @@ async function resolveUserAndPermissions(staffId) {
     staffId: numericId,
     isAdmin: false,
     permissions,
-    user,
   };
 }
 

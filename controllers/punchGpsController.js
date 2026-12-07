@@ -410,8 +410,6 @@ async function finalizePunchSession({
   sessionId,
   targetStatus,
   finalPoints,
-  preserveNullPunchOut = false,
-  extraQualityFlags = [],
 }) {
   if (finalPoints !== undefined) {
     if (!Array.isArray(finalPoints)) {
@@ -579,7 +577,6 @@ async function finalizePunchSession({
 
     const punchInDate = new Date(claimed.punchInTime);
     let effectivePunchOutTime = now;
-    let durationReferenceTime = now;
     if (targetStatus === "INTERRUPTED") {
       const candidateStop = lastValid
         ? new Date(lastValid.timestamp)
@@ -590,20 +587,18 @@ async function finalizePunchSession({
         now.getTime(),
         Math.max(punchInDate.getTime(), candidateStop.getTime())
       );
-      durationReferenceTime = new Date(clampedMs);
-      effectivePunchOutTime = preserveNullPunchOut ? null : durationReferenceTime;
+      effectivePunchOutTime = new Date(clampedMs);
     }
 
     const durationSeconds = Math.max(
       0,
-      Math.round((durationReferenceTime.getTime() - punchInDate.getTime()) / 1000)
+      Math.round((effectivePunchOutTime.getTime() - punchInDate.getTime()) / 1000)
     );
 
     const finalFlags = Array.from(
       new Set([
         ...calc.qualityFlags,
         ...(targetStatus === "INTERRUPTED" ? ["INTERRUPTED_SESSION"] : []),
-        ...extraQualityFlags,
       ])
     );
 
@@ -745,33 +740,6 @@ exports.interruptSession = async (req, res) => {
       error: error.message,
     });
   }
-};
-
-/**
- * Interrupts any ACTIVE Punch GPS session for a salesperson when another device
- * replaces their active login session. Preserves all synced GPS points and
- * verified kilometres without generating a fake Punch Out timestamp.
- */
-exports.interruptActiveSessionOnDeviceChange = async (salespersonId) => {
-  const cleanId = String(salespersonId || "").trim();
-  if (!cleanId) return null;
-
-  const active = await Phase2PunchGpsSession.findOne({
-    salespersonId: cleanId,
-    status: "ACTIVE",
-  }).lean();
-
-  if (!active) return null;
-
-  const result = await finalizePunchSession({
-    salespersonId: cleanId,
-    sessionId: active.sessionId,
-    targetStatus: "INTERRUPTED",
-    preserveNullPunchOut: true,
-    extraQualityFlags: ["DEVICE_REPLACED"],
-  });
-
-  return result?.body?.data || null;
 };
 
 /**

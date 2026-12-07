@@ -2,11 +2,10 @@ const {
   extractStaffId,
   resolveUserAndPermissions,
 } = require("../services/privilegeService");
-const { validateDeviceOwnership } = require("./requireDeviceSession");
 
 /**
  * Express middleware factory that verifies the requesting user
- * holds the required Phase 2 permission key and active device ownership.
+ * holds the required Phase 2 permission key.
  */
 function requirePrivilege(permissionKey) {
   return async (req, res, next) => {
@@ -19,18 +18,7 @@ function requirePrivilege(permissionKey) {
         });
       }
 
-      const { isAdmin, permissions, user } = await resolveUserAndPermissions(staffId);
-      if (user) {
-        const deviceCheck = validateDeviceOwnership(req, user);
-        if (!deviceCheck.valid) {
-          return res.status(deviceCheck.statusCode).json({
-            success: false,
-            code: deviceCheck.code,
-            error: deviceCheck.code,
-            message: deviceCheck.message,
-          });
-        }
-      }
+      const { isAdmin, permissions } = await resolveUserAndPermissions(staffId);
       req.phase2Auth = { staffId, isAdmin, permissions };
 
       if (isAdmin || permissions.includes(permissionKey)) {
