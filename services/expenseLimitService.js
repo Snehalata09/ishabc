@@ -247,9 +247,9 @@ async function evaluateExpenseAgainstLimits(db, data, req, excludeExpenseId) {
     };
   }
 
-  // 1. Check for missing bill photos
+  // 1. Check for missing bill photos (Food does not require bill photo; mandatory for Travel, Lodging, Other)
   const missingBillCategories = claimed
-    .filter((c) => c.bills.length === 0)
+    .filter((c) => c.key !== "Food" && c.bills.length === 0)
     .map((c) => c.rawKey || c.key);
 
   if (missingBillCategories.length > 0) {

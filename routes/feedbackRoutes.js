@@ -6,7 +6,13 @@ const {
   saveFeedback,
   updateFeedbackStatus,
   getTodayFeedbacksCount,
+  getFormContext,
+  savePublicFeedback,
 } = require("../controllers/feedbackController");
+
+// Public routes for customer web form (no staff auth required)
+router.get("/form-context", getFormContext);
+router.post("/public-submit", savePublicFeedback);
 
 router.use(requirePrivilege("market_feedback"));
 

@@ -42,6 +42,20 @@ exports.saveExpense = async (req, res) => {
 
     if (!expenseId) {
       expenseId = `EXP-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
+    } else {
+      const existingExpense = await Expense.findOne({ expenseId });
+      if (
+        existingExpense &&
+        (existingExpense.status === "Approved" ||
+          existingExpense.status === "Rejected" ||
+          existingExpense.account_status === "Approved" ||
+          existingExpense.account_status === "Rejected")
+      ) {
+        return res.status(403).json({
+          success: false,
+          message: `Cannot edit expense that is already ${existingExpense.status}.`,
+        });
+      }
     }
     data.expenseId = expenseId;
     if (!data.id) {
@@ -113,14 +127,17 @@ exports.saveExpense = async (req, res) => {
 exports.updateExpenseStatus = async (req, res) => {
   try {
     const { id } = req.params;
-    const { status, comments, status_reason } = req.body;
+    const { status, comments, status_reason, rejection_reason, reason } = req.body;
 
     const updateSet = { status };
     if (comments !== undefined) {
       updateSet.comments = comments;
     }
-    if (status_reason !== undefined) {
-      updateSet.status_reason = status_reason;
+    const resolvedReason = status_reason ?? rejection_reason ?? reason;
+    if (resolvedReason !== undefined) {
+      updateSet.status_reason = resolvedReason;
+    } else if (status === "Rejected" && comments) {
+      updateSet.status_reason = comments;
     }
     if (status === "Approved") {
       updateSet.account_status = "Approved";

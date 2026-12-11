@@ -21,7 +21,7 @@ const marketFeedbackSchema = new mongoose.Schema(
     },
     status: {
       type: String,
-      enum: ["New", "Reviewed", "Action Taken"],
+      enum: ["New", "Submitted", "Reviewed", "Action Taken"],
       default: "New",
       index: true,
     },
