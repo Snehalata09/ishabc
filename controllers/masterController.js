@@ -6,10 +6,18 @@ const BASE_URL = process.env.KRIVISHA_API_BASE || "https://krivishaind.in/";
 exports.getParties = async (req, res) => {
   try {
     const { salesPersonId } = req.query;
-    let query = { isActive: true };
+    const query = { isActive: true };
 
     if (salesPersonId) {
-      query.$or = [{ salesPersonId: String(salesPersonId) }, { salesPersonId: "" }, { salesPersonId: null }];
+      const spId = String(salesPersonId).trim();
+      query.$or = [
+        { salesPersonId: spId },
+        { "rawPartyData.attending_salesperson_id": spId },
+        { "rawPartyData.dg_id": spId },
+        { "rawPartyData.asm_id": spId },
+        { "rawPartyData.state_head_id": spId },
+        { "rawPartyData.telecaller_id": spId },
+      ];
     }
 
     let parties = await Party.find(query).sort({ partyName: 1 }).lean();
